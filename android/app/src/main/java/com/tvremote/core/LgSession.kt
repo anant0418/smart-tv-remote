@@ -36,7 +36,11 @@ class LgSession(
     private var secure = true
     private var triedOther = false
     private var gotHello = false
-    private var signedManifest = true
+    /** The unsigned manifest first: it is what made this LG (webOS 4.10) show its prompt in a direct test. */
+    private var signedManifest = false
+    private var otherManifestTried = false
+    private var registerSent = false
+    private var helloWait: Cancellable? = null
     private var promptShown = false
     private var stopped = false
     private var nextId = 1
@@ -57,6 +61,7 @@ class LgSession(
     override fun stop() {
         stopped = true
         timer?.cancel()
+        helloWait?.cancel()
         main?.dispose()
         input?.dispose()
         main = null
@@ -85,7 +90,10 @@ class LgSession(
             override fun onOpen() {
                 if (socket !== main) return
                 step("Connected. Saying hello to the TV…")
-                handlers["hello"] = { gotHello = true; requestSystemInfo() }
+                registerSent = false
+                handlers["hello"] = { gotHello = true; helloWait?.cancel(); register() }
+                // Some TVs never answer hello; ask for permission anyway after a moment.
+                helloWait = scheduler.postDelayed(3000) { if (socket === main && !registerSent && !stopped) register() }
                 sendJson(JsonObject().apply {
                     addProperty("id", "hello"); addProperty("type", "hello"); add("payload", JsonObject())
                 })
@@ -98,20 +106,31 @@ class LgSession(
         socket.start()
     }
 
-    private fun requestSystemInfo() {
-        step("Reading TV info…")
-        handlers["get_sys_info"] = { register() }
-        sendJson(JsonObject().apply {
-            addProperty("id", "get_sys_info"); addProperty("type", "request")
-            addProperty("uri", "ssap://system/getSystemInfo"); add("payload", JsonObject())
-        })
-    }
-
     private fun register() {
-        step(if (clientKey == null) "Asking the TV for permission…" else "Signing in with this phone's saved key…")
+        if (registerSent && handlers.containsKey("register_0") && !otherManifestTriedNow) return
+        otherManifestTriedNow = false
+        registerSent = true
+        step(if (clientKey == null) "Asking the TV for permission${if (signedManifest) " (signed request)" else ""}…"
+             else "Signing in with this phone's saved key…")
         handlers["register_0"] = ::handleRegistration
         main?.send(LgRegistration.message(signedManifest, clientKey, if (usePin) "PIN" else "PROMPT"))
-        arm(12)
+        timer?.cancel()
+        // No answer at all: try the other manifest once before giving up.
+        timer = scheduler.postDelayed(6000) {
+            if (stopped || promptShown || state.phase == SessionPhase.Connected) return@postDelayed
+            if (!otherManifestTried) switchManifest("The TV didn't answer; trying the other request…")
+            else fail(SessionState.disconnected("The TV didn't answer the pairing request (at: $lastStep)"))
+        }
+    }
+
+    private var otherManifestTriedNow = false
+
+    private fun switchManifest(why: String) {
+        otherManifestTried = true
+        otherManifestTriedNow = true
+        signedManifest = !signedManifest
+        step(why)
+        register()
     }
 
     private fun handleRegistration(message: JsonObject) {
@@ -137,11 +156,7 @@ class LgSession(
                 val detail = message.str("error")
                 when {
                     promptShown -> fail(SessionState.needsPairing(if (detail == null) "The TV declined this phone." else "The TV said no: $detail"))
-                    signedManifest -> {
-                        signedManifest = false
-                        step("The TV refused the signed request; trying the unsigned one…")
-                        register()
-                    }
+                    !otherManifestTried -> switchManifest("The TV refused that request (${detail ?: "error"}); trying the other one…")
                     clientKey != null -> fail(SessionState.disconnected(detail ?: "The TV is still starting up"))
                     else -> fail(SessionState.needsPairing(detail ?: "The TV refused to pair"))
                 }
