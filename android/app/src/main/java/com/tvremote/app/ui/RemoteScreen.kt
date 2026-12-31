@@ -84,7 +84,7 @@ import kotlinx.coroutines.launch
 fun RemoteApp(controller: Controller) {
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(controller) {
-        val listener = { tick++ }
+        val listener: () -> Unit = { tick++ }
         controller.addListener(listener)
         onDispose { controller.removeListener(listener) }
     }
