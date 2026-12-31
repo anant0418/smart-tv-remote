@@ -25,3 +25,7 @@ For new versions, choose **Mac TV Remote > Check for Updates…** in the menu ba
 `./build.sh` builds and opens the app. A push to `main` with a new number in `VERSION` makes GitHub build and release it.
 
 The LG registration message comes from aiowebostv, and the Android TV protocol follows androidtvremote2. Both are open source under the Apache License 2.0.
+
+## Android phone app
+
+The Android remote for the same TVs is in [`android/`](android/README.md). GitHub builds it, and `TVRemote.apk` is attached to the `android-v…` releases.
