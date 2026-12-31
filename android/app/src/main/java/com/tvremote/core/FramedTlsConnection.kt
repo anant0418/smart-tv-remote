@@ -35,6 +35,7 @@ class FramedTlsConnection(
     private val closed = AtomicBoolean(false)
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "tv-write-$port").apply { isDaemon = true } }
     @Volatile private var socket: SSLSocket? = null
+    @Volatile private var raw: Socket? = null
     @Volatile private var serverCertificate: X509Certificate? = null
 
     fun start() {
@@ -45,6 +46,8 @@ class FramedTlsConnection(
         var handshakeDone = false
         try {
             val plain = Socket()
+            raw = plain
+            if (closed.get()) { closeInBackground(plain); return }
             plain.connect(InetSocketAddress(host, port), 6000)
             val context = identity.sslContext { serverCertificate = it }
             val ssl = context.socketFactory.createSocket(plain, host, port, true) as SSLSocket
@@ -113,7 +116,7 @@ class FramedTlsConnection(
 
     private fun close(reason: String?, handshakeFailed: Boolean) {
         if (!closed.compareAndSet(false, true)) return
-        try { socket?.close() } catch (_: IOException) {}
+        closeInBackground(socket ?: raw)
         writer.shutdown()
         val l = listener
         poster.post { l?.onClosed(reason, handshakeFailed) }
@@ -123,7 +126,7 @@ class FramedTlsConnection(
     fun dispose() {
         listener = null
         if (!closed.compareAndSet(false, true)) return
-        try { socket?.close() } catch (_: IOException) {}
+        closeInBackground(socket ?: raw)
         writer.shutdown()
     }
 }

@@ -140,3 +140,12 @@ object Log {
     @Volatile var sink: (String) -> Unit = { println(it) }
     fun d(line: String) = try { sink(line) } catch (_: Throwable) {}
 }
+
+/**
+ * Closes a socket off the main thread. Closing a TLS socket sends a last message to the TV, and
+ * Android stops the app (NetworkOnMainThreadException) if that happens on the main thread.
+ */
+fun closeInBackground(socket: java.net.Socket?) {
+    if (socket == null) return
+    Thread({ try { socket.close() } catch (_: Throwable) {} }, "socket-close").apply { isDaemon = true }.start()
+}

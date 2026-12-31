@@ -13,6 +13,7 @@ import com.tvremote.core.DiscoveredTv
 import com.tvremote.core.Log
 import com.tvremote.core.Scheduler
 import com.tvremote.core.TvKind
+import java.io.File
 import java.net.Inet4Address
 
 /** One controller for the whole app, so turning the phone doesn't drop the TV connection. */
@@ -34,8 +35,36 @@ object AppState {
         instance ?: Controller(context.applicationContext.filesDir, scheduler).also {
             Log.sink = { line -> android.util.Log.d("TVRemote", line) }
             instance = it
+            reportLastCrash(context.applicationContext.filesDir, it)
         }
     }
+}
+
+private const val CRASH_FILE = "last-crash.txt"
+
+/** Keeps the reason when the app closes unexpectedly, so it can be shown on the next start. */
+@Volatile private var crashLogInstalled = false
+
+fun installCrashLog(folder: File) {
+    if (crashLogInstalled) return
+    crashLogInstalled = true
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        runCatching {
+            val lines = listOf(error.toString()) + error.stackTrace.take(8).map { "  at $it" } +
+                (error.cause?.let { listOf("Caused by: $it") } ?: emptyList())
+            File(folder, CRASH_FILE).writeText(lines.joinToString("\n"))
+        }
+        previous?.uncaughtException(thread, error)
+    }
+}
+
+private fun reportLastCrash(folder: File, controller: Controller) {
+    val file = File(folder, CRASH_FILE)
+    if (!file.exists()) return
+    val text = runCatching { file.readText() }.getOrDefault("")
+    file.delete()
+    if (text.isNotBlank()) controller.showNotice("The app closed unexpectedly last time. If it happens again, send a screenshot of this:\n" + text.lines().take(3).joinToString("\n"))
 }
 
 /**

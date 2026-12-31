@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLog(filesDir)
         enableEdgeToEdge()
         controller = AppState.controller(this)
         finder = TvFinder(this) { controller.setMdnsResults(it) }

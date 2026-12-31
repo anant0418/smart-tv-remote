@@ -143,6 +143,8 @@ class Controller(private val folder: File, private val scheduler: Scheduler) {
 
     fun dismissNotice() { notice = null; changed() }
 
+    fun showNotice(text: String) { notice = text; changed() }
+
     // MARK: commands
 
     fun send(command: RemoteCommand) {

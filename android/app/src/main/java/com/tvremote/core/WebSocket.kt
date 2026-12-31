@@ -167,7 +167,7 @@ class WebSocket(private val uri: URI, private val poster: Poster, private val co
 
     private fun close(reason: String?) {
         if (!closed.compareAndSet(false, true)) return
-        try { socket?.close() } catch (_: IOException) {}
+        closeInBackground(socket)
         writer.shutdown()
         val l = listener
         poster.post { l?.onClosed(reason) }
@@ -177,7 +177,7 @@ class WebSocket(private val uri: URI, private val poster: Poster, private val co
     fun dispose() {
         listener = null
         if (!closed.compareAndSet(false, true)) return
-        try { socket?.close() } catch (_: IOException) {}
+        closeInBackground(socket)
         writer.shutdown()
     }
 
