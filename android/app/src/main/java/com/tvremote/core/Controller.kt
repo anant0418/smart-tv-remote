@@ -145,6 +145,12 @@ class Controller(private val folder: File, private val scheduler: Scheduler) {
 
     fun showNotice(text: String) { notice = text; changed() }
 
+    fun setLayout(name: String) {
+        settings.layout = name
+        settings.save()
+        changed()
+    }
+
     // MARK: commands
 
     fun send(command: RemoteCommand) {

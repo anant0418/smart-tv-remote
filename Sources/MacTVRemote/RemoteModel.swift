@@ -33,13 +33,14 @@ final class RemoteModel: ObservableObject {
     @Published private(set) var lgApps: [LGApp] = []
     @Published var typed = ""
     @Published var problem: String?
-    @Published var tab = Tab.remote
+    /// The trackpad view (design T1) is the default; the classic remote (H3) is one click away.
+    @Published var tab = Tab.trackpad
 
     @Published private(set) var found: [FoundTV] = []
     @Published private(set) var isSearching = false
     @Published private(set) var pairing = Pairing.idle
 
-    enum Tab: Hashable { case remote, manage }
+    enum Tab: Hashable { case trackpad, remote, manage }
 
     private var session: TVSession?
     private var connection: Task<Void, Never>?
@@ -61,7 +62,7 @@ final class RemoteModel: ObservableObject {
         let discovery = Discovery(onFound: { [weak self] in self?.add($0) }, onSearching: { [weak self] in self?.isSearching = $0 })
         self.discovery = discovery
         discovery.start()
-        let canUseKeys = { [weak self] in NSApp.isActive && self?.isConnected == true && self?.tab == .remote }
+        let canUseKeys = { [weak self] in NSApp.isActive && self?.isConnected == true && (self?.tab == .remote || self?.tab == .trackpad) }
         keyboard = KeyboardMonitor(isActive: canUseKeys, onKey: { [weak self] in self?.press($0) }, onLetter: { [weak self] in self?.typeLetter($0) })
         volumeKeys = VolumeKeys(isActive: { [weak self] in NSApp.isActive && self?.isConnected == true }) { [weak self] in self?.press($0) }
         activation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in

@@ -157,6 +157,13 @@ fun MoreSheet(
                 SheetKey(m, "Edit ${keyLabel(keys[i])}", dot = N4.slot(keys[i].slot)) { onEditKey(i) }
             }
 
+            SectionTitle("Layout")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val circle = controller.settings.layout != "classic"
+                SheetKey(Modifier.weight(1f), (if (circle) "✓ " else "") + "Circle", filled = circle) { controller.setLayout("circle"); onClose() }
+                SheetKey(Modifier.weight(1f), (if (!circle) "✓ " else "") + "Classic", filled = !circle) { controller.setLayout("classic"); onClose() }
+            }
+
             SectionTitle("TVs")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SheetKey(Modifier.weight(1f), "Add a TV") { onClose(); onAddTv(null) }

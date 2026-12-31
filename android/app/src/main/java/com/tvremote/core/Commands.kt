@@ -58,6 +58,8 @@ class Settings(
     var selected: String? = null,
     var apps: MutableList<QuickApp> = QuickApp.defaults(),
     var channels: MutableList<Channel> = Channel.defaults(),
+    /** "circle" (design T4, the default) or "classic" (design N4). */
+    var layout: String? = "circle",
 ) {
     @Transient private var file: File? = null
 

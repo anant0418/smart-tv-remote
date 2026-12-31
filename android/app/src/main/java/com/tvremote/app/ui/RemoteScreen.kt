@@ -105,13 +105,12 @@ fun RemoteApp(controller: Controller) {
             onDone = { adding = false; preselect = null },
         )
     } else {
-        RemoteScreen(
-            controller = controller,
-            tick = tick,
-            status = status,
-            onStatus = { status = it },
-            onAddTv = { name -> preselect = name; adding = true; controller.searchNow() },
-        )
+        val onAddTv: (String?) -> Unit = { name -> preselect = name; adding = true; controller.searchNow() }
+        if (controller.settings.layout == "classic") {
+            RemoteScreen(controller = controller, tick = tick, status = status, onStatus = { status = it }, onAddTv = onAddTv)
+        } else {
+            CircleScreen(controller = controller, tick = tick, status = status, onStatus = { status = it }, onAddTv = onAddTv)
+        }
     }
 }
 
@@ -315,7 +314,7 @@ private fun TvSwitch(controller: Controller, tick: Int, modifier: Modifier, onAd
 
 /** A line above the keys when something needs the person: pairing, Accept, a problem. */
 @Composable
-private fun Banner(controller: Controller, tick: Int, onAddTv: (String?) -> Unit) {
+fun Banner(controller: Controller, tick: Int, onAddTv: (String?) -> Unit) {
     val tv = controller.selectedTv
     var action: Pair<String, () -> Unit>? = null
     val text: String? = when {

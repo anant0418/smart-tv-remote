@@ -5,6 +5,7 @@ actor LGClient: TVSession {
     typealias JSON = [String: Any]
 
     private nonisolated let socket: WebSocket
+    private nonisolated let inbox: Inbox
     private let host: String
     private let dial: Dial
     private let onEvent: @Sendable (TVEvent) -> Void
@@ -17,8 +18,9 @@ actor LGClient: TVSession {
     private var isPlaying = true
     private var isClosed = false
 
-    private init(socket: WebSocket, host: String, dial: @escaping Dial, onEvent: @escaping @Sendable (TVEvent) -> Void) {
+    private init(socket: WebSocket, inbox: Inbox, host: String, dial: @escaping Dial, onEvent: @escaping @Sendable (TVEvent) -> Void) {
         self.socket = socket
+        self.inbox = inbox
         self.host = host
         self.dial = dial
         self.onEvent = onEvent
@@ -63,45 +65,89 @@ actor LGClient: TVSession {
     }
 
     /// Connects, and pairs if there's no key yet. `onPrompt` is called when the TV asks its viewer to allow this Mac.
+    ///
+    /// The order follows the Terminal test that made this LG (webOS 4.10) show its prompt: hello, then
+    /// straight away the unsigned request. A TV that never answers hello is asked anyway after 3 s, and
+    /// one that stays silent on a request gets the other (signed) form. Waiting never closes the connection.
     static func connect(host: String, key: String?, dial: @escaping Dial,
                         step: @escaping @Sendable (String) -> Void = { _ in },
                         onPrompt: @escaping @Sendable () -> Void = {},
                         onEvent: @escaping @Sendable (TVEvent) -> Void) async throws -> (client: LGClient, key: String) {
-        let socket = try await openSocket(host: host, dial: dial, step: step)
-        do {
-            step("Asking the TV for permission…")
-            var reply = try await register(socket, key: key, signed: true)
-            if reply["type"] as? String == "error" {
-                // Some versions turn down the signed form straight away.
-                reply = try await register(socket, key: key, signed: false)
+        var lastError: Error = TVError.closed
+        for (port, secure) in [(3001, true), (3000, false)] {
+            step("Connecting on port \(port)…")
+            let socket: WebSocket
+            do {
+                socket = try await WebSocket.open(host: host, port: port, secure: secure, dial: dial)
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+                continue
             }
-            if reply["type"] as? String == "response" {
-                onPrompt()
-                step("Waiting for you to choose Allow on the TV…")
-                reply = try await withTimeout(90, closing: socket.stream) { try await receive(socket) }
-                if reply["type"] as? String == "error" { throw TVError.declined }
+            let inbox = Inbox(socket)
+            do {
+                step("Connected. Saying hello to the TV…")
+                try await socket.send(#"{"id":"hello","type":"hello","payload":{}}"#)
+                let greeted = try await waitFor("hello", in: inbox, seconds: 3) != nil
+                for signed in [false, true] {
+                    step(key == nil ? (signed ? "Asking the TV for permission (signed request)…" : "Asking the TV for permission…")
+                                    : "Signing in with this Mac's saved key…")
+                    try await socket.send(text(registration(key: key, signed: signed)))
+                    guard var reply = try await waitFor("register_0", in: inbox, seconds: 6) else { continue }
+                    if reply["type"] as? String == "error" {
+                        if !signed { continue }
+                        throw TVError.message(reply["error"] as? String ?? "The TV didn't accept this Mac.")
+                    }
+                    if reply["type"] as? String == "response" {
+                        onPrompt()
+                        step("Waiting for you to choose Allow on the TV…")
+                        guard let answer = try await waitFor("register_0", in: inbox, seconds: 90) else {
+                            throw TVError.message("Nobody answered the prompt on the TV.")
+                        }
+                        if answer["type"] as? String == "error" { throw TVError.declined }
+                        reply = answer
+                    }
+                    guard reply["type"] as? String == "registered" else {
+                        throw TVError.message(reply["error"] as? String ?? "The TV didn't accept this Mac.")
+                    }
+                    guard let newKey = (reply["payload"] as? JSON)?["client-key"] as? String ?? key else {
+                        throw TVError.message("The TV didn't give this Mac a key.")
+                    }
+                    let client = LGClient(socket: socket, inbox: inbox, host: host, dial: dial, onEvent: onEvent)
+                    await client.start()
+                    return (client, newKey)
+                }
+                socket.close()
+                lastError = TVError.message("The TV didn't answer on port \(port)\(greeted ? "" : " (no answer to hello either)"). "
+                                            + "Check that LG Connect Apps is on in the TV's settings.")
+            } catch {
+                socket.close()
+                // A clear answer from the TV (declined, refused) is final; anything else tries the other port.
+                if let answer = error as? TVError {
+                    if answer == .declined { throw answer }
+                    if case .message = answer { throw answer }
+                }
+                try Task.checkCancellation()
+                lastError = error
             }
-            guard reply["type"] as? String == "registered" else {
-                throw TVError.message(reply["error"] as? String ?? "The TV didn't accept this Mac.")
-            }
-            guard let newKey = (reply["payload"] as? JSON)?["client-key"] as? String ?? key else {
-                throw TVError.message("The TV didn't give this Mac a key.")
-            }
-            let client = LGClient(socket: socket, host: host, dial: dial, onEvent: onEvent)
-            await client.start()
-            return (client, newKey)
-        } catch {
-            socket.close()
-            throw error
+        }
+        throw lastError
+    }
+
+    /// The next message with this id, or nil if none comes in time. Other messages are skipped.
+    private static func waitFor(_ id: String, in inbox: Inbox, seconds: Double) async throws -> JSON? {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0, let data = try await inbox.next(timeout: left) else { return nil }
+            if let json = try? JSONSerialization.jsonObject(with: data) as? JSON, json["id"] as? String == id { return json }
         }
     }
 
-    private static func register(_ socket: WebSocket, key: String?, signed: Bool) async throws -> JSON {
+    private static func registration(key: String?, signed: Bool) -> JSON {
         var payload = signed ? LGRegistration.signed : LGRegistration.unsigned
         if let key { payload["client-key"] = key }
-        let message: JSON = ["id": "register_0", "type": "register", "payload": payload]
-        try await socket.send(text(message))
-        return try await withTimeout(10, closing: socket.stream) { try await receive(socket) }
+        return ["id": "register_0", "type": "register", "payload": payload]
     }
 
     private static func text(_ json: JSON) throws -> String {
@@ -109,8 +155,8 @@ actor LGClient: TVSession {
     }
 
     private func start() async {
-        reader = Task { [socket] in
-            while let data = try? await socket.receive() { self.handle(data) }
+        reader = Task { [inbox] in
+            while let data = try? await inbox.next(timeout: nil) { self.handle(data) }
             self.finish()
         }
         heartbeat = Task { [socket] in

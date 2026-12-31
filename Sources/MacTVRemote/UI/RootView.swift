@@ -119,6 +119,7 @@ struct RootView: View {
             VStack(spacing: 16) {
                 header(tv)
                 switch model.tab {
+                case .trackpad: TrackpadView(model: model, tv: tv)
                 case .remote: RemoteView(model: model, tv: tv)
                 case .manage:
                     if tv.kind == .android {
@@ -146,10 +147,11 @@ struct RootView: View {
             }
             Spacer()
             Picker("Section", selection: $model.tab) {
+                Text("Trackpad").tag(RemoteModel.Tab.trackpad)
                 Text("Remote").tag(RemoteModel.Tab.remote)
                 Text(tv.kind == .android ? "Apps & Files" : "Apps").tag(RemoteModel.Tab.manage)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
             Button("Input") { model.press(.input) }.buttonStyle(.pill(width: nil, height: 36)).disabled(!model.isConnected)
             Button("Settings") { model.press(.settings) }.buttonStyle(.pill(width: nil, height: 36)).disabled(!model.isConnected)
             Button { model.power() } label: { Image(systemName: "power").fontWeight(.bold) }
