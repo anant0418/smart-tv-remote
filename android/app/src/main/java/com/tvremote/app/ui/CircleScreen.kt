@@ -196,7 +196,7 @@ fun CircleScreen(controller: Controller, tick: Int, status: String, onStatus: (S
 }
 
 private fun headline(controller: Controller): String = when (controller.connection) {
-    ConnectionKind.Connected -> if (controller.screenOn == false) "Screen off" else controller.currentApp ?: "Connected"
+    ConnectionKind.Connected -> if (controller.screenOn == false) "TV is in standby · Power turns it on" else controller.currentApp ?: "Connected"
     ConnectionKind.Connecting -> "Connecting…"
     ConnectionKind.WaitingForApproval -> "Accept on the TV"
     ConnectionKind.NeedsPairing -> "Needs pairing"

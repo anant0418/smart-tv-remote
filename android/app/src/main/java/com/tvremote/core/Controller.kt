@@ -155,17 +155,41 @@ class Controller(private val folder: File, private val scheduler: Scheduler) {
 
     fun send(command: RemoteCommand) {
         val tv = selectedTv
-        if (command == RemoteCommand.Power && tv?.kind == TvKind.Lg && !isConnected) {
-            val mac = tv.macAddress
-            if (mac != null) {
-                WakeOnLan.wake(mac)
-                onToast?.invoke("Waking the TV…")
-                scheduleReconnect(3)
-            } else onToast?.invoke("Connect to this TV once first, then Power can turn it on.")
+        if (command == RemoteCommand.Power && tv != null && (!isConnected || screenOn == false)) {
+            powerOn(tv)
             return
         }
         session?.send(command)
         if (command == RemoteCommand.Back || command == RemoteCommand.Home) setKeyboard(false)
+    }
+
+    /**
+     * Turns on a TV that is off or in standby. A TV in standby still talks on the network but its
+     * screen is off ("Screen off"), so Power must wake it, not send another "turn off".
+     */
+    private fun powerOn(tv: SavedTv) {
+        val s = session
+        when (tv.kind) {
+            TvKind.Lg -> {
+                (s as? LgSession)?.powerOn()
+                val mac = tv.macAddress
+                if (mac != null) WakeOnLan.wake(mac, tv.host)
+                onToast?.invoke(when {
+                    mac != null || s != null -> "Turning the TV on…"
+                    else -> "This TV can only be turned on from the phone after it has connected once while on."
+                })
+                if (s == null) scheduleReconnect(4)
+            }
+            TvKind.AndroidTv -> {
+                if (s != null && isConnected) {
+                    s.sendCustom("224")   // KEYCODE_WAKEUP: turns on, never off
+                    onToast?.invoke("Turning the TV on…")
+                } else {
+                    onToast?.invoke("${tv.name} isn't answering. Turn it on with its own remote; Android TVs that are fully off can't be woken from the phone.")
+                    scheduleReconnect(2)
+                }
+            }
+        }
     }
 
     fun sendCustom(key: CustomKey) = session?.sendCustom(key.value)

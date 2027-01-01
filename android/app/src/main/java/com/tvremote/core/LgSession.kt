@@ -48,6 +48,15 @@ class LgSession(
     private val subscriptions = HashSet<String>()
     private var timer: Cancellable? = null
     private var muted = false
+    private var powerState = ""
+
+    /** Turns the picture on when the TV is in standby or has its screen off. */
+    fun powerOn() {
+        if (state.phase != SessionPhase.Connected) return
+        request("com.webos.service.tvpower/power/turnOnScreen")
+        // In network standby some models only wake to their remote's power button.
+        if (powerState != "Screen Off") button("POWER")
+    }
     private var playing = true
 
     // MARK: lifecycle
@@ -202,7 +211,11 @@ class LgSession(
             p.str("appId")?.takeIf { it.isNotEmpty() }?.let { listener?.onCurrentApp(it) }
         }
         subscribe("com.webos.service.tvpower/power/getPowerState") { p ->
-            p.str("state")?.let { listener?.onScreenOn(it == "Active") }
+            p.str("state")?.let { state ->
+                powerState = state
+                // "Active" is on. "Active Standby", "Screen Off", "Suspend" and "Power Off" all mean the picture is off.
+                listener?.onScreenOn(state == "Active" && p.str("processing") == null)
+            }
         }
         subscribe("com.webos.service.ime/registerRemoteKeyboard") { p ->
             p.obj("currentWidget")?.bool("focus")?.let { listener?.onKeyboard(it) }
@@ -386,7 +399,7 @@ internal fun JsonObject.bool(name: String): Boolean? = prim(name)?.let { p ->
 
 /** Turns on an LG TV in standby with a Wake-on-LAN magic packet. */
 object WakeOnLan {
-    fun wake(mac: String) {
+    fun wake(mac: String, host: String? = null) {
         val hex = mac.filter { it.isLetterOrDigit() }.lowercase()
         if (hex.length != 12 || hex.any { it !in "0123456789abcdef" }) return
         val macBytes = ByteArray(6) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
@@ -395,13 +408,29 @@ object WakeOnLan {
         for (i in 0 until 16) System.arraycopy(macBytes, 0, packet, 6 + i * 6, 6)
         Thread {
             try {
+                // Some phones and routers drop 255.255.255.255, so the packet also goes to each
+                // network's own broadcast address and straight to the TV, on ports 9 and 7.
+                val targets = LinkedHashSet<String>()
+                targets.add("255.255.255.255")
+                for ((address, prefix) in LocalNetwork.interfaces()) {
+                    val ip = address.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
+                    val mask = if (prefix <= 0) 0 else (-1 shl (32 - prefix.coerceAtMost(32)))
+                    val b = ip or mask.inv()
+                    targets.add("${b ushr 24 and 255}.${b ushr 16 and 255}.${b ushr 8 and 255}.${b and 255}")
+                }
+                host?.let { targets.add(it) }
                 DatagramSocket().use { socket ->
                     socket.broadcast = true
                     repeat(3) {
-                        socket.send(DatagramPacket(packet, packet.size, InetAddress.getByName("255.255.255.255"), 9))
-                        Thread.sleep(100)
+                        for (target in targets) for (port in intArrayOf(9, 7)) {
+                            try {
+                                socket.send(DatagramPacket(packet, packet.size, InetAddress.getByName(target), port))
+                            } catch (_: Exception) {}
+                        }
+                        Thread.sleep(120)
                     }
                 }
+                Log.d("Wake-on-LAN sent to ${targets.joinToString()}")
             } catch (e: Exception) {
                 Log.d("Wake-on-LAN failed: ${e.message}")
             }

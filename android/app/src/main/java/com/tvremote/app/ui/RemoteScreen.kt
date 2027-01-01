@@ -239,7 +239,7 @@ private fun statusLine(controller: Controller, status: String): String {
     if (status.isNotEmpty()) return status
     val volume = controller.volume?.let { if (it.muted) " · muted" else " · volume ${it.level}" }.orEmpty()
     return when (controller.connection) {
-        ConnectionKind.Connected -> (if (controller.screenOn == false) "Screen off" else controller.currentApp ?: "Connected") + volume
+        ConnectionKind.Connected -> if (controller.screenOn == false) "TV is in standby · Power turns it on" else (controller.currentApp ?: "Connected") + volume
         ConnectionKind.Connecting -> "Connecting…"
         ConnectionKind.WaitingForApproval -> "Accept on the TV"
         ConnectionKind.NeedsPairing -> "Needs pairing"
